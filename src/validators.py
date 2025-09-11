@@ -1,84 +1,120 @@
 from utils import get_nested_value
+from bson.decimal128 import Decimal128
+from datetime import datetime, date
 
-# Map string -> Python types
+# Map schema datatypes to multiple acceptable Python/Mongo types
 TYPE_MAP = {
-    "string": str,
-    "int": int,
-    "float": float,
-    "bool": bool,
-    "list": list,
-    "dict": dict
+    "string": (str,),
+    "int": (int,),
+    "float": (float, Decimal128, int),
+    "decimal": (Decimal128, float, int),
+    "number": (int, float, Decimal128),
+    "bool": (bool,),
+    "list": (list,),
+    "dict": (dict,),
+    "date": (date, datetime)
 }
+
 
 def validate_doc(doc: dict, schema: dict, metrics: dict):
     """
     Validates a single MongoDB document against schema rules.
-    Updates metrics in-place.
+    Updates metrics in-place. 
+    Each nested/array value is validated separately.
     """
 
     # ---------------- Required Fields ----------------
     for f in schema.get("required", []):
-        metrics[f"required_{f}"]["total"] += 1
         values = get_nested_value(doc, f)
-        if not values:  # field missing
+
+        if values is None:  # field missing
+            metrics[f"required_{f}"]["total"] += 1
             metrics[f"required_{f}"]["failed"] += 1
+        else:
+            # normalize scalar -> list
+            if not isinstance(values, list):
+                values = [values]
+
+            for v in values:
+                metrics[f"required_{f}"]["total"] += 1
+                if v is None or v == "":
+                    metrics[f"required_{f}"]["failed"] += 1
 
     # ---------------- Data Types ----------------
     for f, dtype in schema.get("datatypes", {}).items():
-        metrics[f"datatype_{f}"]["total"] += 1
         values = get_nested_value(doc, f)
 
-        if not values:  # missing field
+        if values is None:
+            metrics[f"datatype_{f}"]["total"] += 1
             metrics[f"datatype_{f}"]["failed"] += 1
             continue
 
-        pytype = TYPE_MAP.get(dtype.lower())
-        if not pytype:
+        if not isinstance(values, list):
+            values = [values]
+
+        pytypes = TYPE_MAP.get(dtype.lower())
+        if not pytypes:
             raise ValueError(f"Unsupported datatype '{dtype}' in schema for field {f}")
 
         for v in values:
-            if not isinstance(v, pytype):
+            metrics[f"datatype_{f}"]["total"] += 1
+            if not isinstance(v, pytypes):
                 metrics[f"datatype_{f}"]["failed"] += 1
 
     # ---------------- Categorical Values ----------------
     for f, allowed_values in schema.get("categorical", {}).items():
-        metrics[f"categorical_{f}"]["total"] += 1
         values = get_nested_value(doc, f)
 
-        if not values:
+        if values is None:
+            metrics[f"categorical_{f}"]["total"] += 1
             metrics[f"categorical_{f}"]["failed"] += 1
             continue
 
+        if not isinstance(values, list):
+            values = [values]
+
         for v in values:
+            metrics[f"categorical_{f}"]["total"] += 1
             if v not in allowed_values:
                 metrics[f"categorical_{f}"]["failed"] += 1
 
     # ---------------- Numeric Ranges ----------------
     for f, rng in schema.get("ranges", {}).items():
-        metrics[f"range_{f}"]["total"] += 1
         values = get_nested_value(doc, f)
 
-        if not values:
+        if values is None:
+            metrics[f"range_{f}"]["total"] += 1
             metrics[f"range_{f}"]["failed"] += 1
             continue
 
+        if not isinstance(values, list):
+            values = [values]
+
         for v in values:
+            metrics[f"range_{f}"]["total"] += 1
             try:
-                if v < rng["min"] or v > rng["max"]:
+                if not (rng["min"] <= float(v) <= rng["max"]):
                     metrics[f"range_{f}"]["failed"] += 1
             except Exception:
                 metrics[f"range_{f}"]["failed"] += 1  # wrong type or comparison error
 
     # ---------------- Size Constraints ----------------
     for f, limits in schema.get("size", {}).items():
-        metrics[f"size_{f}"]["total"] += 1
         values = get_nested_value(doc, f)
 
-        if not values:
+        if values is None:
+            metrics[f"size_{f}"]["total"] += 1
             metrics[f"size_{f}"]["failed"] += 1
             continue
 
+        if not isinstance(values, list):
+            values = [values]
+
         for v in values:
-            length = len(str(v))
-            if length < limits["min"] or length > limits["max"]:
+            metrics[f"size_{f}"]["total"] += 1
+            try:
+                length = len(str(v))
+                if length < limits["min"] or length > limits["max"]:
+                    metrics[f"size_{f}"]["failed"] += 1
+            except Exception:
                 metrics[f"size_{f}"]["failed"] += 1

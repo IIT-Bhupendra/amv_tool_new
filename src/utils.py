@@ -1,26 +1,38 @@
-def get_nested_value(doc, path):
+from typing import Any, Dict, List, Union
+
+def get_nested_value(doc: Dict, field_path: str) -> Union[List[Any], Any, None]:
     """
-    Fetch nested value from dict using dot-notation.
-    Supports array expansion with [].
-    Example:
-      get_nested_value(doc, "name.first")
-      get_nested_value(doc, "curr_yr[].rvnu")
+    Recursively extract all values from a nested document/list using a dot path.
+
+    Examples:
+        doc = { "a": { "b": [ {"c": 1}, {"c": 2} ] } }
+        field_path = "a.b.c"
+        -> [1, 2]
     """
-    keys = path.split(".")
-    current = [doc]  # always work on a list of candidates
+    parts = field_path.split(".")
+    return _traverse(doc, parts)
 
-    for k in keys:
-        next_level = []
-        is_array = k.endswith("[]")
-        k_clean = k.replace("[]", "")
 
-        for c in current:
-            if isinstance(c, dict) and k_clean in c:
-                val = c[k_clean]
-                if is_array and isinstance(val, list):
-                    next_level.extend(val)
-                else:
-                    next_level.append(val)
-        current = next_level
+def _traverse(current: Any, parts: List[str]) -> Union[List[Any], Any, None]:
+    if not parts:
+        return current
 
-    return current  # may return multiple values if [] used
+    part = parts[0]
+    rest = parts[1:]
+
+    if isinstance(current, dict):
+        if part not in current:
+            return None
+        return _traverse(current[part], rest)
+
+    elif isinstance(current, list):
+        results = []
+        for item in current:
+            res = _traverse(item, parts)
+            if isinstance(res, list):
+                results.extend(res)
+            elif res is not None:
+                results.append(res)
+        return results if results else None
+
+    return None
