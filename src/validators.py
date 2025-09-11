@@ -1,8 +1,10 @@
-from utils import get_nested_value
+from typing import Dict, Any, List
 from bson.decimal128 import Decimal128
 from datetime import datetime, date
+from core.utils import get_nested_value
 
-# Map schema datatypes to multiple acceptable Python/Mongo types
+
+# Mapping schema datatypes to multiple valid Python/Mongo types
 TYPE_MAP = {
     "string": (str,),
     "int": (int,),
@@ -18,43 +20,44 @@ TYPE_MAP = {
 
 def validate_doc(doc: dict, schema: dict, metrics: dict):
     """
-    Validates a single MongoDB document against schema rules.
-    Updates metrics in-place. 
-    Each nested/array value is validated separately.
+    Validate a MongoDB document against schema rules.
+    Updates metrics in-place.
+    Respects dot vs [] notation for nested values.
     """
 
     # ---------------- Required Fields ----------------
     for f in schema.get("required", []):
         values = get_nested_value(doc, f)
 
-        if values is None:  # field missing
+        if values is None:
             metrics[f"required_{f}"]["total"] += 1
             metrics[f"required_{f}"]["failed"] += 1
-        else:
-            # normalize scalar -> list
-            if not isinstance(values, list):
-                values = [values]
+            continue
 
-            for v in values:
-                metrics[f"required_{f}"]["total"] += 1
-                if v is None or v == "":
-                    metrics[f"required_{f}"]["failed"] += 1
+        if not isinstance(values, list):
+            values = [values]
+
+        for v in values:
+            metrics[f"required_{f}"]["total"] += 1
+            if v is None or v == "":
+                metrics[f"required_{f}"]["failed"] += 1
 
     # ---------------- Data Types ----------------
     for f, dtype in schema.get("datatypes", {}).items():
         values = get_nested_value(doc, f)
+        pytypes = TYPE_MAP.get(dtype.lower())
+
+        if pytypes is None:
+            raise ValueError(f"Unsupported datatype '{dtype}' in schema for field {f}")
 
         if values is None:
             metrics[f"datatype_{f}"]["total"] += 1
             metrics[f"datatype_{f}"]["failed"] += 1
             continue
 
-        if not isinstance(values, list):
+        # values may be a list if [] was in path, or container otherwise
+        if not isinstance(values, list) or f.endswith("[]"):
             values = [values]
-
-        pytypes = TYPE_MAP.get(dtype.lower())
-        if not pytypes:
-            raise ValueError(f"Unsupported datatype '{dtype}' in schema for field {f}")
 
         for v in values:
             metrics[f"datatype_{f}"]["total"] += 1
@@ -96,7 +99,7 @@ def validate_doc(doc: dict, schema: dict, metrics: dict):
                 if not (rng["min"] <= float(v) <= rng["max"]):
                     metrics[f"range_{f}"]["failed"] += 1
             except Exception:
-                metrics[f"range_{f}"]["failed"] += 1  # wrong type or comparison error
+                metrics[f"range_{f}"]["failed"] += 1
 
     # ---------------- Size Constraints ----------------
     for f, limits in schema.get("size", {}).items():
